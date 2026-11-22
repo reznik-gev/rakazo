@@ -41,6 +41,7 @@ import {
   isAutoReviewCheckerConfigured,
   resolveAutoReviewChecker,
 } from "../../approvals/auto-review.js";
+import { deploymentPolicyRefusal } from "../../approvals/deployment-policy.js";
 import { pagePaymentPrecheck, paysWithWallet } from "../../billing/spending-gate.js";
 import { resumeDeviceInvocation } from "../../devices/execution/device-invocations.js";
 import { PHONE_APP_USAGE_TOOL } from "../../devices/tools/phone-app-usage.tool-definition.js";
@@ -207,6 +208,21 @@ export async function gateToolCall(
   if (fetchUrl) {
     args = urlWatch ? { ...args, watch: { ...watch, url: fetchUrl } } : { ...args, url: fetchUrl };
     effectRequest = name === "paid_request" ? paidRequestEffect(args) : args;
+  }
+  // The deployment's own rules refuse a call before the space's do and, like a rule that blocks
+  // the tool, they also refuse one resumed after a person approved it.
+  const policyRefusal = await deploymentPolicyRefusal(deps.deploymentPolicy, {
+    userId: run.userId,
+    spaceId: run.spaceId,
+    botId: ctx.bot.id,
+    runId,
+    tool: name,
+    actions: approvalToolNames,
+    args,
+  });
+  if (policyRefusal) {
+    await auditToolCall(ctx, name, "denied", { reason: "deployment_policy" });
+    return { result: refusal("deployment_policy", policyRefusal) };
   }
   // Unattended shell execution or repeated HTTP requests go through the space's approval mode.
   const unattendedWatch = watch?.kind === "command" || urlWatch;
