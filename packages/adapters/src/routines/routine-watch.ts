@@ -87,6 +87,8 @@ import {
   RoutineWatchRetry,
   RoutineWatchToolFailure,
 } from "./routine-watch-errors.js";
+import type { WatchPolicyDeps } from "./routine-watch-policy.js";
+import { requirePolicyAllows, requirePolicyAllowsWatch } from "./routine-watch-policy.js";
 import type { Reading } from "./routine-watch-reading.js";
 import {
   compareReading,
@@ -95,6 +97,7 @@ import {
   sha256,
   stableStringify,
   toolResultText,
+  withoutCallLogs,
 } from "./routine-watch-reading.js";
 import { CHECK_TIMEOUT_MS, scheduleWatchSleep } from "./routine-watch-sleep.js";
 
@@ -127,7 +130,7 @@ const PROVISION_TIMEOUT_MS = 5 * 60_000;
 const RETRY_AFTER_MS = 60_000;
 const MAX_DETAIL = 1_500;
 
-export type RoutineWatchDeps = {
+export type RoutineWatchDeps = WatchPolicyDeps & {
   prisma: PrismaClient;
   sandbox: SandboxProvider;
   home: AgentHomeStore;
@@ -231,6 +234,7 @@ export async function checkRoutineWatch(
   const watch = parseRoutineWatch(routine.watch);
   if (!watch) throw new RoutineWatchError("The change trigger's settings are not valid.");
   const filter = watchFilter(routine);
+  await requirePolicyAllowsWatch(deps, routine, watch);
   if (watch.kind === "mcp")
     return checkRoutineMcpWatch(deps.mcpEvents, routine, watch.mcpEvent, now, filter);
   const previous = parseRoutineWatchState(routine.watchState);
@@ -657,6 +661,7 @@ async function readTool(
     })) as ActionApprovalRule[],
   });
   if (refusal) throw new RoutineWatchError(refusal);
+  await requirePolicyAllows(deps, routine, resolved.tool.name, resolved.call.args, [approval.name]);
   if (scheduledAt && !previousId && !routeKey && (installId || currentKey)) {
     await pinWatchRoute(
       deps.prisma,
@@ -691,12 +696,6 @@ async function readTool(
         detail: clip(toolResultText(data)),
       };
   return { ...reading, installId, routeKey: currentKey };
-}
-
-function withoutCallLogs(data: unknown): unknown {
-  if (!data || typeof data !== "object" || Array.isArray(data)) return data;
-  const { logId: _logId, logIds: _logIds, ...rest } = data as Record<string, unknown>;
-  return rest;
 }
 
 function errorText(error: unknown): string {
