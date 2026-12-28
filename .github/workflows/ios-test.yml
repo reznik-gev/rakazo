@@ -1,0 +1,23 @@
+name: ios-test
+# Throwaway: reproduces an iOS startup problem in the simulator. Not for merging.
+on:
+  push:
+    branches: [ios-simulator-test]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  probe:
+    runs-on: xcode-27
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: xcodebuild -version; xcrun simctl list runtimes; xcrun simctl list devices available | grep -i iphone | head -20
+      - run: which psql postgres node java maestro || true; ls /opt/homebrew/opt | grep -i postgres || true
+      - name: Reuse the simulator app that upstream CI built
+        run: |
+          gh run download 52264069875 -R elie222/rakazo -D app
+          cd app/*; ditto -x -k *.zip .; ls; cd *.app; ls | head -60; /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Info.plist
+          codesign -d --entitlements - . 2>&1 | head -20 || true
+          otool -l ./"$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' Info.plist)" | grep -A3 entitlements || echo "no entitlements section"
