@@ -8,7 +8,11 @@ permissions:
   actions: read
 jobs:
   probe:
-    runs-on: xcode-27
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [xcode-27, macos-26]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
@@ -17,7 +21,21 @@ jobs:
       - run: which psql postgres node java maestro || true; ls /opt/homebrew/opt | grep -i postgres || true
       - name: Reuse the simulator app that upstream CI built
         run: |
-          gh run download 52264069875 -R elie222/rakazo -D app
-          cd app/*; ditto -x -k *.zip .; ls; cd *.app; ls | head -60; /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Info.plist
+          gh run download 52017114145 -R elie222/rakazo -D app
+          cd app/*; ditto -x -k *.zip .; ls; cd *.app; ls | head -60; /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" -c "Print :MinimumOSVersion" -c "Print :DTSDKName" Info.plist
           codesign -d --entitlements - . 2>&1 | head -20 || true
           otool -l ./"$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' Info.plist)" | grep -A3 entitlements || echo "no entitlements section"
+      - name: Does it start
+        run: |
+          app="$(ls -d app/*/*.app)"; id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
+          dev="$(xcrun simctl list devices available | grep -E 'iPhone 1[67]' | head -1 | grep -oE '[0-9A-F-]{36}')"
+          xcrun simctl boot "$dev"; xcrun simctl bootstatus "$dev" -b | tail -1
+          xcrun simctl install "$dev" "$app"; xcrun simctl launch "$dev" "$id"; sleep 25
+          xcrun simctl io "$dev" screenshot start.png
+          xcrun simctl spawn "$dev" log show --last 1m --predicate 'eventMessage CONTAINS "34018" OR eventMessage CONTAINS "Keychain"' | tail -15
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: probe-${{ matrix.os }}
+          path: start.png
+          retention-days: 7
